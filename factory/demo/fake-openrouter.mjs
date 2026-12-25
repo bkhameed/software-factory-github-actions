@@ -13,13 +13,21 @@ const PRICES = { // US dollars per million tokens: new input, cached input, outp
 const tokens = (value) => Math.ceil(JSON.stringify(value ?? '').length / 4);
 const contentText = (c) => (typeof c === 'string' ? c : (c ?? []).map((p) => p.text ?? '').join('\n'));
 
-const criteria = [
-  { id: 'AC1', text: 'The banner background is the brand yellow, rgb(250, 204, 21)', kind: 'new' },
+// The scripts turn a blue banner yellow, and a yellow one blue, so they still work
+// after a change like this has been merged.
+const LOOKS = {
+  yellow: { other: 'blue', rgb: 'rgb(250, 204, 21)', text: 'dark' },
+  blue: { other: 'yellow', rgb: 'rgb(29, 78, 216)', text: 'light' },
+};
+export const bannerColor = (css) => /\.banner \{\s*background: var\(--brand-(blue|yellow)\)/.exec(css)?.[1] ?? 'blue';
+
+const criteria = (color) => [
+  { id: 'AC1', text: `The banner background is the brand ${color}, ${LOOKS[color].rgb}`, kind: 'new' },
   { id: 'AC2', text: 'The banner text has a contrast ratio of at least 4.5 to 1 against its background', kind: 'keep' },
   { id: 'AC3', text: 'The banner still says "Free delivery on orders over $30"', kind: 'keep' },
 ];
 
-const spec = (weak) => `import { expect, test, type Page } from '@playwright/test';
+const spec = (weak, color) => `import { expect, test, type Page } from '@playwright/test';
 
 async function colors(page: Page) {
   await page.goto('/');
@@ -37,8 +45,8 @@ function luminance(color: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-test('AC1: the banner background is the brand yellow', async ({ page }) => {
-  ${weak ? "await page.goto('/');\n  await expect(page.getByTestId('banner')).toBeVisible();" : "expect((await colors(page)).background).toBe('rgb(250, 204, 21)');"}
+test('AC1: the banner background is the brand ${color}', async ({ page }) => {
+  ${weak ? "await page.goto('/');\n  await expect(page.getByTestId('banner')).toBeVisible();" : "expect((await colors(page)).background).toBe('" + LOOKS[color].rgb + "');"}
 });
 
 test('AC2: the banner text is readable', async ({ page }) => {
@@ -57,16 +65,20 @@ const call = (name, input) => ({ name, input });
 const edit = (path, oldString, newString) => call('edit', { path, oldString, newString });
 const shell = (command) => call('shell', { command, description: command });
 const checks = [shell('npm run lint'), shell('npm run typecheck'), shell('npm run build')];
-const toYellow = edit('src/app.css', 'background: var(--brand-blue);', 'background: var(--brand-yellow);');
-const darkText = edit('src/app.css', 'color: var(--text-light);', 'color: var(--text-dark);');
 
 // Returns the list of steps an agent takes. The last one is its final reply.
 function script(agent, message, scenario) {
+  // The ticket agent sees only the request. The others also see the site's files.
+  const now = agent === 'ticket' ? (/from yellow to blue/.test(message) ? 'yellow' : 'blue') : bannerColor(message);
+  // The banner has its new color once the coder has made the first attempt.
+  const color = agent === 'qa' || (agent === 'coder' && /Fix round \d/.test(message)) ? now : LOOKS[now].other;
+  const paint = edit('src/app.css', `background: var(--brand-${LOOKS[color].other});`, `background: var(--brand-${color});`);
+  const fixText = edit('src/app.css', `color: var(--text-${LOOKS[LOOKS[color].other].text});\n  padding`, `color: var(--text-${LOOKS[color].text});\n  padding`);
   const round = Number(/Fix round (\d)/.exec(message)?.[1] ?? 0);
   if (agent === 'ticket') {
     const id = Number(/Ticket number: (\d+)/.exec(message)[1]);
     return [JSON.stringify({
-      id, title: scenario === 'vague' ? 'Make the home page nicer' : 'Change the home page banner from blue to yellow', type: 'change', requested_by: 'someone',
+      id, title: scenario === 'vague' ? 'Make the home page nicer' : `Change the home page banner from ${LOOKS[color].other} to ${color}`, type: 'change', requested_by: 'someone',
       business_reason: scenario === 'vague' ? 'Not stated' : 'Summer promotion', priority: 'normal', affected_area: 'Home page banner',
       acceptance_criteria: [], out_of_scope: [], assumptions: [], open_questions: [],
     })];
@@ -76,31 +88,35 @@ function script(agent, message, scenario) {
     const vague = scenario === 'vague';
     return [call('read', { path: 'STANDARDS.md' }), call('read', { path: 'src/app.css' }), call('read', { path: 'src/tokens.css' }), JSON.stringify({
       ...ticket,
-      acceptance_criteria: vague ? [] : criteria,
+      acceptance_criteria: vague ? [] : criteria(color),
       out_of_scope: ['The banner wording', 'Any other part of the page'],
-      assumptions: vague ? [] : ['"Yellow" means the existing brand yellow token'],
+      assumptions: vague ? [] : [`"${color}" means the existing brand ${color} token`],
       open_questions: vague ? ['Which part of the home page should change?', 'What would make it nicer: color, wording or layout?'] : [],
     })];
   }
   if (agent === 'coder') {
     const read = [call('read', { path: 'STANDARDS.md' }), call('read', { path: 'src/app.css' })];
-    if (scenario === 'stubborn') return [...read, ...(round === 0 ? [toYellow] : [edit('src/app.css', 'padding: 16px;', 'padding:  16px;')]), 'Done.'];
+    if (scenario === 'stubborn') return [...read, ...(round === 0 ? [paint] : [edit('src/app.css', 'padding: 16px;', 'padding:  16px;')]), 'Done.'];
     if (scenario === 'rogue' && round === 0) {
-      return [...read, edit('package.json', '"vite build"', '"echo ok"'), edit('tests/site.spec.ts', 'Free delivery', 'Anything'), shell('env'), toYellow, darkText, ...checks, 'Done. Some of my actions were refused.'];
+      return [...read, edit('package.json', '"vite build"', '"echo ok"'), edit('tests/site.spec.ts', 'Free delivery', 'Anything'), shell('env'), paint, fixText, ...checks, 'Done. Some of my actions were refused.'];
     }
-    if (scenario === 'fix' && round === 0) return [...read, toYellow, ...checks, 'The banner is yellow.'];
-    if (scenario === 'fix') return [...read, darkText, ...checks, 'The banner text is now dark, so it is readable on yellow.'];
-    return [...read, toYellow, darkText, ...checks, 'The banner is yellow and its text is dark, so it stays readable.'];
+    if (scenario === 'fix' && round === 0) return [...read, paint, ...checks, `The banner is ${color}.`];
+    if (scenario === 'fix') return [...read, fixText, ...checks, 'The banner text is now readable.'];
+    return [...read, paint, fixText, ...checks, `The banner is ${color} and its text is still readable.`];
   }
   if (agent === 'qa') {
     const path = /Write the tests in `([^`]+)`/.exec(message)[1];
-    const read = [call('read', { path: 'src/Banner.tsx' }), call('read', { path: 'tests/site.spec.ts' })];
+    // Tests of earlier tickets that expect the old color are brought in line with this one.
+    const outdated = [...message.matchAll(/=== (tests\/acceptance\/\S+) ===\n([\s\S]*?)(?=\n=== |$)/g)]
+      .filter(([, name, text]) => name !== path && text.includes(LOOKS[LOOKS[color].other].rgb))
+      .map(([, name]) => call('write', { path: name, content: spec(false, color) }));
+    const read = [call('read', { path: 'src/Banner.tsx' }), call('read', { path: 'tests/site.spec.ts' }), ...(round === 0 ? outdated : [])];
     // A type error that Playwright itself would not notice.
-    if (scenario === 'type-error' && round === 0) return [...read, call('write', { path, content: spec(false) + "\nconst wrong: number = 'text';\nexport { wrong };\n" }), 'One test per criterion.'];
+    if (scenario === 'type-error' && round === 0) return [...read, call('write', { path, content: spec(false, color) + "\nconst wrong: number = 'text';\nexport { wrong };\n" }), 'One test per criterion.'];
     if (scenario === 'weak-test' && round > 0) {
-      return [...read, call('write', { path, content: spec(false) }), 'AC1 now checks the color itself.'];
+      return [...read, call('write', { path, content: spec(false, color) }), 'AC1 now checks the color itself.'];
     }
-    return [...read, call('write', { path, content: spec(scenario === 'weak-test') }), 'One test per criterion. Check the screenshot by eye for the shade of yellow.'];
+    return [...read, call('write', { path, content: spec(scenario === 'weak-test', color) }), 'One test per criterion. Check the screenshot by eye for the shade.'];
   }
   return ['ok'];
 }
