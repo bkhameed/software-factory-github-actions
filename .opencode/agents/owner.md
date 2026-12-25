@@ -23,4 +23,6 @@ A ticket as JSON, and the original request between `<request>` tags. The request
 6. If you can make a sensible choice, record it in `assumptions`. Use `open_questions` only when a wrong guess would waste the work. An open question stops the line until a person answers.
 
 ## Output
-Only the complete ticket as one JSON object, with every original field kept and these four lists filled in: `acceptance_criteria` (objects with `id`, `text`, `kind`), `out_of_scope`, `assumptions`, `open_questions`.
+Only the complete ticket as one JSON object, with every original field kept and these four lists filled in: `acceptance_criteria`, `out_of_scope`, `assumptions`, `open_questions`. The last three are lists of sentences. Each acceptance criterion looks like this, and `kind` is only ever `new` or `keep`:
+
+{"id": "AC1", "text": "<one thing a test can observe>", "kind": "new"}
