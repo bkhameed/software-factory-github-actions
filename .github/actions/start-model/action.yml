@@ -1,0 +1,30 @@
+name: Start the model
+description: Points the factory at scripted replies or at a small free model on this machine. Does nothing for paid models.
+inputs:
+  mode: { required: true, description: "paid, free-model or dry-run" }
+  scenario: { required: false, default: fix, description: Which scripted scenario a dry run plays }
+runs:
+  using: composite
+  steps:
+    - if: inputs.mode == 'dry-run'
+      shell: bash
+      run: |
+        PORT=8399 nohup node factory/demo/fake-openrouter.mjs > /tmp/stand-in.log 2>&1 &
+        echo "OPENROUTER_BASE_URL=http://127.0.0.1:8399/api/v1" >> "$GITHUB_ENV"
+        sleep 2
+      env:
+        SCENARIO: ${{ inputs.scenario }}
+    - if: inputs.mode == 'free-model'
+      shell: bash
+      run: |
+        curl -fsSL -o /tmp/ollama.tar.zst "https://github.com/ollama/ollama/releases/download/v$VERSION/ollama-linux-amd64.tar.zst"
+        echo "$SHA256  /tmp/ollama.tar.zst" | sha256sum --check
+        mkdir -p /tmp/ollama && zstd -dc /tmp/ollama.tar.zst | tar x -C /tmp/ollama --exclude='*cuda*' --exclude='*vulkan*' --exclude='*mlx*'
+        rm /tmp/ollama.tar.zst
+        OLLAMA_CONTEXT_LENGTH=32768 nohup /tmp/ollama/bin/ollama serve > /tmp/ollama.log 2>&1 &
+        curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:11434/api/version
+        /tmp/ollama/bin/ollama pull "$(node -p "require('./factory/config.json').freeModel.name")" > /tmp/ollama-pull.log 2>&1
+        echo "OPENROUTER_BASE_URL=http://127.0.0.1:11434/v1" >> "$GITHUB_ENV"
+      env:
+        VERSION: 0.40.26
+        SHA256: af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d

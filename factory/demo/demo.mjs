@@ -1,6 +1,7 @@
 // Runs the whole line on one computer, without GitHub.
 //   npm run demo                          stand-in model, asks you to approve
 //   npm run demo -- --yes --scenario fix  approves by itself
+//   npm run demo -- --free "Make the banner yellow"   small free model, needs Ollama running here
 //   npm run demo -- --real "Make the banner yellow"   real models, needs OPENROUTER_API_KEY
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { cp, readFile } from 'node:fs/promises';
@@ -20,7 +21,7 @@ const SCENARIOS = {
   stubborn: 'the coding agent never fixes the problem, so the line stops for a person',
   vague: 'the request is unclear, so the product owner agent asks questions',
 };
-if (!flag('real') && !SCENARIOS[scenario]) {
+if (!flag('real') && !flag('free') && !SCENARIOS[scenario]) {
   console.error(`Unknown scenario. Choose from: ${Object.keys(SCENARIOS).join(', ')}`);
   process.exit(2);
 }
@@ -33,6 +34,11 @@ if (git(ROOT, 'status', '--porcelain').trim()) console.log('Note: the factory wo
 rmSync(OUT, { recursive: true, force: true });
 let fake;
 if (flag('real')) delete process.env.OPENROUTER_BASE_URL;
+else if (flag('free')) {
+  process.env.FACTORY_MODE = 'free-model';
+  process.env.OPENROUTER_BASE_URL = 'http://127.0.0.1:11434/v1';
+  process.env.OPENROUTER_API_KEY = 'none';
+}
 else {
   fake = await startFakeOpenRouter({ scenario });
   process.env.OPENROUTER_BASE_URL = fake.url;
@@ -58,7 +64,7 @@ async function approve(question) {
 
 const text = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--scenario')
   ?? (scenario === 'vague' ? 'Can you make the home page nicer?' : 'Change the home page banner from blue to yellow for the summer promotion.');
-console.log(flag('real') ? 'Using real models through OpenRouter.' : `STAND-IN MODEL, scripted replies. Scenario "${scenario}": ${SCENARIOS[scenario]}.`);
+console.log(flag('real') ? 'Using real models through OpenRouter.' : flag('free') ? 'Using a small free model through Ollama on this computer.' : `STAND-IN MODEL, scripted replies. Scenario "${scenario}": ${SCENARIOS[scenario]}.`);
 console.log(`Request: ${text}\n`);
 
 let result = 'stopped';
@@ -96,5 +102,5 @@ try {
 }
 const rows = usageRows();
 const sum = (key) => rows.reduce((n, r) => n + r[key], 0);
-console.log(`\n${result}. ${rows.length} agent runs, ${Math.round((Date.now() - started - waited) / 1000)}s of work, ${sum('input') + sum('cached')} input and ${sum('output')} output tokens, $${sum('cost').toFixed(4)}${flag('real') ? '' : ' (simulated: token counts are estimated from the real prompts, at list prices)'}.`);
+console.log(`\n${result}. ${rows.length} agent runs, ${Math.round((Date.now() - started - waited) / 1000)}s of work, ${sum('input') + sum('cached')} input and ${sum('output')} output tokens, $${sum('cost').toFixed(4)}${flag('real') || flag('free') ? '' : ' (simulated: token counts are estimated from the real prompts, at list prices)'}.`);
 writeJson(join(OUT, 'usage.json'), rows);

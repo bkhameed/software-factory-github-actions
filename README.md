@@ -33,7 +33,19 @@ Pick another scenario with `npm run demo -- --scenario rogue`:
 | `stubborn` | The problem is never fixed, so the line stops for a person after two fix rounds |
 | `vague` | The request is unclear, so the line asks questions and writes no code |
 
-### With real models
+### With a real model, free
+
+A small model runs on your own computer. Install [Ollama](https://ollama.com), then:
+
+```bash
+ollama pull qwen3.5:4b
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve
+npm run demo -- --free "Change the home page banner from blue to yellow"
+```
+
+Expect it to take from several minutes to over an hour, depending on the computer.
+
+### With paid models
 
 ```bash
 export OPENROUTER_API_KEY=...        # use a key with a small limit, such as $2
@@ -59,13 +71,14 @@ npm run demo -- --real "Change the home page banner from blue to yellow"
 
 Use a **public** repository. On the Free plan, GitHub Pages and deploy approval work only there. Keep company code, names and templates out of it.
 
+Steps 1 and 2 are enough to try it. The rest adds convenience, a live site and better models.
+
 1. Push this folder to a new repository, with `main` as the default branch.
-2. **Settings, Actions, General:** turn on "Allow GitHub Actions to create and approve pull requests".
-3. **Settings, Pages:** set the source to "GitHub Actions".
-4. **Settings, Environments, `github-pages`:** add yourself as a required reviewer. Leave "Prevent self-review" off.
-5. Create these labels: `factory:go`, `factory:approved`, `factory:needs-approval`, `factory:needs-answers`, `factory:in-review`, `factory:stopped`.
-6. **To try it without OpenRouter:** under Settings, Secrets and variables, Actions, add the *variable* `FACTORY_STAND_IN` with the value `fix`. Open an issue and add the label `factory:go`.
-7. **To use real models:** delete that variable and add these *secrets*.
+2. Create these labels: `factory:go`, `factory:approved`, `factory:dry-run`, `factory:free-model`, `factory:needs-approval`, `factory:needs-answers`, `factory:in-review`, `factory:stopped`.
+3. **Settings, Actions, General:** turn on "Allow GitHub Actions to create and approve pull requests". Until then, the factory pushes a branch and comments with a link to open the pull request yourself.
+4. **Settings, Pages:** set the source to "GitHub Actions". Until then, a merge builds and tests the site but the deploy is skipped.
+5. **Settings, Environments, `github-pages`:** add yourself as a required reviewer. Leave "Prevent self-review" off. **Do this before step 4 takes effect on a merge, or the first deploy will not wait for you.**
+6. **To use paid models,** add these *secrets* under Settings, Secrets and variables, Actions.
 
 | Secret | What it is |
 | --- | --- |
@@ -73,7 +86,17 @@ Use a **public** repository. On the Free plan, GitHub Pages and deploy approval 
 | `OPENROUTER_MANAGEMENT_KEY` | An OpenRouter management key. It makes one capped key per run, so the $2 limit per ticket is enforced |
 | `OPENROUTER_API_KEY` | Simpler alternative: one ordinary key for everything. There is then **no** limit per ticket |
 
-8. After your first pull request, add a ruleset for `main` that requires one approval and the status `factory/qa`. Your own hand-made pull requests will not have that status, so let repository admins bypass the rule for pull requests.
+7. After your first pull request, add a ruleset for `main` that requires one approval and the status `factory/qa`. Your own hand-made pull requests will not have that status, so let repository admins bypass the rule for pull requests.
+
+### Choose the model for each ticket
+
+Open an issue, add one of these labels if you want it, then add `factory:go`.
+
+| Label | What runs the agents | Cost |
+| --- | --- | --- |
+| `factory:dry-run` | Scripted replies. Shows the line working, not a model | Free |
+| `factory:free-model` | A small model on GitHub's own machine. Slow and less capable | Free |
+| Neither | The paid models in `factory/config.json`, or the free model if no key is set | Paid |
 
 **Manual deploy or rollback:** Actions, "3 Deploy", "Run workflow", and enter the commit. If GitHub Actions is unavailable, run `npm ci && npm run build` and upload the `dist` folder to any web host.
 
@@ -83,6 +106,7 @@ Use a **public** repository. On the Free plan, GitHub Pages and deploy approval 
 | --- | --- |
 | `src/`, `tests/`, `STANDARDS.md` | The sample site, its tests and the rules every agent reads |
 | `.opencode/agents/` | One file per agent: instructions, model and permissions |
+| `.github/actions/start-model/` | Starts the scripted replies or the free model on GitHub's machine |
 | `opencode.jsonc` | Price and privacy limits for each model |
 | `factory/config.json` | Models per step, cost cap, fix rounds and size limit. **Change models here** |
 | `factory/ticket.schema.json` | The ticket template |

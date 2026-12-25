@@ -13,8 +13,12 @@ export async function runAgent({ agent, model, message, cwd, round = 0 }) {
   mkdirSync(join(home, 'config/opencode'), { recursive: true });
   mkdirSync(logs, { recursive: true });
   // OPENROUTER_BASE_URL points the factory at the stand-in model during a demo.
+  // FACTORY_MODE=free-model swaps every model for one small model served on this machine by Ollama.
+  const free = process.env.FACTORY_MODE === 'free-model';
+  const minutes = free ? config.freeModel.agentTimeoutMinutes : config.agentTimeoutMinutes;
+  if (free) model = `openrouter/${config.freeModel.name}`;
   const settings = process.env.OPENROUTER_BASE_URL
-    ? { providers: { openrouter: { settings: { baseURL: process.env.OPENROUTER_BASE_URL } } } }
+    ? { providers: { openrouter: { settings: { baseURL: process.env.OPENROUTER_BASE_URL }, ...(free && { models: { [config.freeModel.name]: {} } }) } } }
     : {};
   writeFileSync(join(home, 'config/opencode/opencode.jsonc'), JSON.stringify(settings));
 
@@ -32,9 +36,9 @@ export async function runAgent({ agent, model, message, cwd, round = 0 }) {
     const child = spawn(join(ROOT, 'node_modules/.bin/opencode'), args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     // OpenCode retries for ever when a host is unreachable, so a time limit is needed.
     const timer = setTimeout(() => {
-      result.error = `no result after ${config.agentTimeoutMinutes} minutes`;
+      result.error = `no result after ${minutes} minutes`;
       try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
-    }, config.agentTimeoutMinutes * 60_000);
+    }, minutes * 60_000);
     let buffer = '';
     child.stdout.on('data', (chunk) => {
       buffer += chunk;

@@ -43,7 +43,11 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 const plain = (text) => String(text).replace(/[<>`|]/g, ' ').replace(/@/g, '@\u200b').replace(/\s+/g, ' ').trim();
 const list = (items) => (items.length ? items.map((i) => `- ${plain(i)}`).join('\n') : '- None');
 const usage = () => (existsSync(join(OUT, 'usage.json')) ? readJson(join(OUT, 'usage.json')) : []);
-const standIn = process.env.STAND_IN ? '> **Stand-in run.** The replies were scripted, no model ran, and the costs are simulated.\n\n' : '';
+const MODE_NOTES = {
+  'dry-run': '> **Dry run.** The replies were scripted, no model ran, and the costs are simulated.\n\n',
+  'free-model': `> **Free model run.** Every agent used ${config.freeModel.name}, a small model on GitHub's machine, so check the result closely.\n\n`,
+};
+const modeNote = MODE_NOTES[process.env.MODE] ?? '';
 const total = (rows) => rows.reduce((sum, r) => sum + r.cost, 0);
 
 // One row per agent run, on the "ledger" branch so that main stays clean.
@@ -87,7 +91,7 @@ const commands = {
     await say(number, `${MARK} ${sha(json)} -->
 ## ${plain(ticket.title)}
 
-${standIn}| Criterion | What must be true | Today |
+${modeNote}| Criterion | What must be true | Today |
 | --- | --- | --- |
 ${ticket.acceptance_criteria.map((c) => `| ${c.id} | ${plain(c.text)} | ${c.kind === 'new' ? 'Not yet true' : 'Already true, must stay true'} |`).join('\n')}
 
@@ -141,7 +145,7 @@ ${json}
     const branch = process.env.FACTORY_BRANCH;
     const body = `Closes #${number}
 
-${standIn}## Checks
+${modeNote}## Checks
 Run on a clean machine with no model and no key. [Run, screenshots and patch](${RUN_URL})
 
 | Criterion | What must be true | Old site | This change |
@@ -155,7 +159,7 @@ ${report.editedTests.length ? `\n**Existing tests were changed. Check these clos
 | --- | --- | --- | --- |
 ${rows.map((r) => `| ${r.agent} | ${r.model} | ${r.round} | $${r.cost.toFixed(4)} |`).join('\n')}
 
-This build cost $${total(rows).toFixed(4)} with ${rounds.length - 1} fix rounds.${billed === null ? ' The cap per ticket is off because no management key is set.' : ` OpenRouter reports $${billed.toFixed(4)} for the whole ticket, with a cap of $${config.capPerTicketUsd}.`}
+This build cost $${total(rows).toFixed(4)} with ${rounds.length - 1} fix rounds.${billed === null ? (MODE_NOTES[process.env.MODE] ? '' : ' The cap per ticket is off because no management key is set.') : ` OpenRouter reports $${billed.toFixed(4)} for the whole ticket, with a cap of $${config.capPerTicketUsd}.`}
 
 ## For the reviewer
 - [ ] The change does what the ticket asks and nothing more
@@ -168,12 +172,16 @@ Merging starts a deploy, which waits for your approval.`;
     const base = process.env.DEFAULT_BRANCH ?? 'main';
     const pr = open.data[0]
       ? await api('PATCH', `/pulls/${open.data[0].number}`, { title, body })
-      : await api('POST', '/pulls', { title, body, head: branch, base });
+      : await api('POST', '/pulls', { title, body, head: branch, base }, [403]);
     await api('POST', `/statuses/${process.env.FACTORY_SHA}`, { state: 'success', context: 'factory/qa', description: `${report.criteria.length} criteria checked on the old and new site`, target_url: RUN_URL });
-    await say(number, `The change is ready for review: #${pr.data.number}`);
+    if (pr.status === 403) {
+      // The repository setting that lets Actions open pull requests is off. The work is done, so hand it over.
+      const link = `${process.env.GITHUB_SERVER_URL}/${REPO}/compare/${base}...${branch}?expand=1&title=${encodeURIComponent(title)}`;
+      await say(number, `**The change is ready, but this repository does not let the factory open pull requests.** [Open it yourself](${link}) and paste in the text below, or turn on "Allow GitHub Actions to create and approve pull requests" under Settings, Actions, General.\n\n<details><summary>Pull request text</summary>\n\n${body}\n\n</details>`);
+    } else await say(number, `The change is ready for review: #${pr.data.number}`);
     await relabel(number, ['factory:approved', 'factory:needs-approval', 'factory:stopped'], 'factory:in-review');
     await ledger(number, 'pull request');
-    log(`Pull request ${pr.data.number}`);
+    log(pr.status === 403 ? 'Branch pushed, no pull request' : `Pull request ${pr.data.number}`);
   },
 
   async 'report-stop'() {
