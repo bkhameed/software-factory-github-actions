@@ -59,7 +59,9 @@ async function ledger(number, result) {
     const head = await api('GET', `/git/ref/heads/${process.env.DEFAULT_BRANCH ?? 'main'}`);
     await api('POST', '/git/refs', { ref: 'refs/heads/ledger', sha: head.data.object.sha });
   }
-  const lines = rows.map((r) => [new Date().toISOString(), number, process.env.GITHUB_RUN_ID, r.agent, r.model, r.round, r.input, r.cached, r.output, r.cost.toFixed(6), r.seconds, r.error ? 'error' : result].join(','));
+  // Scripted replies must not look like results from the model they stand in for.
+  const name = (r) => (process.env.MODE === 'dry-run' ? `scripted:${r.model}` : r.model);
+  const lines = rows.map((r) => [new Date().toISOString(), number, process.env.GITHUB_RUN_ID, r.agent, name(r), r.round, r.input, r.cached, r.output, r.cost.toFixed(6), r.seconds, r.error ? 'error' : result].join(','));
   for (let attempt = 0; attempt < 5; attempt++) {
     const file = await api('GET', '/contents/ledger.csv?ref=ledger', undefined, [404]);
     const old = file.status === 404 ? 'time,ticket,run,agent,model,round,input_tokens,cached_tokens,output_tokens,cost_usd,seconds,result\n' : Buffer.from(file.data.content, 'base64').toString();
@@ -165,7 +167,7 @@ This build cost $${total(rows).toFixed(4)} with ${rounds.length - 1} fix rounds.
 - [ ] The change does what the ticket asks and nothing more
 - [ ] The before and after screenshots look right
 
-Merging starts a deploy, which waits for your approval.`;
+If GitHub Pages is on, merging starts a deploy that waits for your approval.`;
     const head = `${OWNER}:${branch}`;
     const open = await api('GET', `/pulls?state=open&head=${encodeURIComponent(head)}`);
     const title = `Ticket ${number}: ${plain(ticket.title)}`;

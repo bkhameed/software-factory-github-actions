@@ -19,6 +19,7 @@ async function openPr({ mayOpen, mode }) {
     if (request.method === 'POST' && request.url.endsWith('/pulls')) {
       return mayOpen ? reply(201, { number: 9 }) : reply(403, { message: 'GitHub Actions is not permitted to create or approve pull requests.' });
     }
+    if (request.method === 'GET' && request.url.includes('/contents/')) return reply(404, {});
     return reply(200, {});
   });
   await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
@@ -27,7 +28,7 @@ async function openPr({ mayOpen, mode }) {
     'ticket.json': { id: 3, title: 'Make the banner yellow' },
     'verify.json': { criteria: [{ id: 'AC1', text: 'Yellow', old: false, new: true }], suite: [{}], files: ['src/app.css'], lines: 2, editedTests: [] },
     'rounds.json': [{ round: 0, failed: null }],
-    'usage.json': [],
+    'usage.json': [{ agent: 'coder', model: 'some/model', round: 0, input: 1, cached: 0, output: 1, cost: 0, seconds: 1, error: null }],
     'event.json': { issue: { number: 3 } },
   };
   for (const [name, value] of Object.entries(files)) writeFileSync(join(out, name), JSON.stringify(value));
@@ -57,6 +58,8 @@ test('a repository that forbids Actions to open pull requests still gets a link 
   assert.equal(code, 0);
   assert.match(comment, /compare\/main\.\.\.factory\/ticket-3/);
   assert.match(comment, /Closes #3/);
+  const row = Buffer.from(calls.find((c) => c.method === 'PUT').body.content, 'base64').toString();
+  assert.match(row, /scripted:some\/model/, 'the ledger must not credit a real model with a dry run');
   assert.ok(calls.some((c) => c.path.endsWith('/statuses/abc')), 'the check is still recorded');
   assert.ok(calls.some((c) => c.path.endsWith('/issues/3/labels') && c.body.labels[0] === 'factory:in-review'));
 });
