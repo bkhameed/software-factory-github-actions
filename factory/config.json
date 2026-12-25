@@ -3,6 +3,7 @@
   "capPerTicketUsd": 2,
   "keyLifetimeMinutes": 120,
   "agentTimeoutMinutes": 10,
+  "freeModel": { "name": "qwen3.5:4b", "agentTimeoutMinutes": 40 },
   "maxFixRounds": 2,
   "maxChangedLines": 300,
   "models": {

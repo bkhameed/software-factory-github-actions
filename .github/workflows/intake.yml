@@ -8,10 +8,15 @@ on:
 
 permissions: {}
 
-# Set the repository variable FACTORY_STAND_IN to a scenario name, such as fix, to try
-# the line with scripted replies and no OpenRouter account. Delete it to use real models.
+# How the agents run, for each ticket:
+#   label factory:dry-run      scripted replies, no model, free
+#   label factory:free-model   a small model on GitHub's own machine, free but slow and less capable
+#   neither                    paid models through OpenRouter, or the free model if no key is set
 env:
-  STAND_IN: ${{ vars.FACTORY_STAND_IN }}
+  MODE: >-
+    ${{ contains(github.event.issue.labels.*.name, 'factory:dry-run') && 'dry-run'
+    || contains(github.event.issue.labels.*.name, 'factory:free-model') && 'free-model'
+    || (secrets.OPENROUTER_MANAGEMENT_KEY || secrets.OPENROUTER_API_KEY) && 'paid' || 'free-model' }}
 
 concurrency:
   group: ticket-${{ github.event.issue.number }}-${{ github.event.label.name }}
@@ -26,47 +31,45 @@ jobs:
     outputs:
       wrapped: ${{ steps.key.outputs.wrapped }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - id: key
         run: node factory/scripts/keys.mjs mint "$TICKET" intake
         env:
           TICKET: ${{ github.event.issue.number }}
-          OPENROUTER_MANAGEMENT_KEY: ${{ vars.FACTORY_STAND_IN == '' && secrets.OPENROUTER_MANAGEMENT_KEY || '' }}
-          OPENROUTER_API_KEY: ${{ vars.FACTORY_STAND_IN && 'stand-in-key' || secrets.OPENROUTER_API_KEY }}
-          KEY_WRAP_SECRET: ${{ secrets.KEY_WRAP_SECRET || (vars.FACTORY_STAND_IN && 'stand-in') }}
+          OPENROUTER_MANAGEMENT_KEY: ${{ env.MODE == 'paid' && secrets.OPENROUTER_MANAGEMENT_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ env.MODE == 'paid' && secrets.OPENROUTER_API_KEY || 'stand-in-key' }}
+          KEY_WRAP_SECRET: ${{ secrets.KEY_WRAP_SECRET || (env.MODE != 'paid' && 'stand-in') }}
 
   agents:
     needs: mint
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     permissions: { contents: read, issues: read }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: npm ci
       - name: Read the request
         run: node factory/scripts/github.mjs read-request
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - uses: ./.github/actions/start-model
+        with: { mode: "${{ env.MODE }}" }
       - name: Run the ticket and product owner agents
         run: |
-          if [ -n "$STAND_IN" ]; then
-            SCENARIO="$STAND_IN" PORT=8399 node factory/demo/fake-openrouter.mjs &
-            export OPENROUTER_BASE_URL=http://127.0.0.1:8399/api/v1
-            sleep 2
-          fi
           OPENROUTER_API_KEY="$(node factory/scripts/keys.mjs unwrap)"
           echo "::add-mask::$OPENROUTER_API_KEY"
           unset KEY_WRAP_SECRET WRAPPED_KEY
           export OPENROUTER_API_KEY
           node factory/scripts/intake.mjs
         env:
+          FACTORY_MODE: ${{ env.MODE }}
           WRAPPED_KEY: ${{ needs.mint.outputs.wrapped }}
-          KEY_WRAP_SECRET: ${{ secrets.KEY_WRAP_SECRET || (vars.FACTORY_STAND_IN && 'stand-in') }}
-      - uses: actions/upload-artifact@v7
+          KEY_WRAP_SECRET: ${{ secrets.KEY_WRAP_SECRET || (env.MODE != 'paid' && 'stand-in') }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: intake
@@ -83,9 +86,9 @@ jobs:
     timeout-minutes: 5
     permissions: { contents: write, issues: write }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with: { name: intake, path: .factory-out }
       - name: Post the ticket for approval, or say why it stopped
