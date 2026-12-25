@@ -138,3 +138,10 @@ for (const [name, { code, expect }] of Object.entries(scenarios)) {
     assert.equal(result.code, code, result.output);
   });
 }
+
+test('the color helpers that tests rely on give known values', async () => {
+  const { contrast, rgb } = await import('../../tests/support/colors.ts');
+  assert.equal(rgb('#facc15'), 'rgb(250, 204, 21)');
+  assert.equal(Math.round(contrast('rgb(0, 0, 0)', 'rgb(255, 255, 255)')), 21);
+  assert.ok(contrast('rgb(255, 255, 255)', rgb('#facc15')) < 4.5, 'white on yellow is hard to read');
+});
