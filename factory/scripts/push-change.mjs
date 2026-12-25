@@ -14,7 +14,8 @@ export function commitChange(patchFile, checkedHash, message) {
   git(dir, 'apply', '--index', patchFile);
   const { problems } = patchProblems(dir, ['src/', 'tests/']);
   if (problems.length) throw new Error(`patch check: ${problems.join('; ')}`);
-  git(dir, 'commit', '--no-verify', '-m', message);
+  const author = ['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com'];
+  git(dir, ...author, 'commit', '--no-verify', '-m', message);
   return git(dir, 'rev-parse', 'HEAD').trim();
 }
 

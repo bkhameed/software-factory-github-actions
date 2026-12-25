@@ -152,10 +152,7 @@ jobs:
         with: { name: verify, path: .factory-out }
       - name: Push the change to its own branch
         if: needs.verify.result == 'success'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          node factory/scripts/push-change.mjs
+        run: node factory/scripts/push-change.mjs
         env:
           TICKET: ${{ github.event.issue.number }}
           FACTORY_BRANCH: factory/ticket-${{ github.event.issue.number }}
