@@ -22,8 +22,19 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions: { contents: read }
+    permissions: { contents: read, actions: read }
+    outputs:
+      reviewer: ${{ steps.gate.outputs.reviewer }}
     steps:
+      # GitHub creates the environment without a reviewer, and then a deploy would not wait.
+      - name: Check that a person must approve the deploy
+        id: gate
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/environments/github-pages" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length' || echo 0)
+          if [ "$count" = 1 ]; then echo "reviewer=yes" >> "$GITHUB_OUTPUT"
+          else echo "::warning::Nothing will be deployed: the github-pages environment has no required reviewer. Add one under Settings, Environments."; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit || github.sha }}
@@ -39,10 +50,10 @@ jobs:
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: dist }
 
-  # Skipped until GitHub Pages is turned on in the repository settings.
+  # Skipped until GitHub Pages is on and the environment has a required reviewer.
   deploy:
     needs: build
-    if: github.event.repository.has_pages
+    if: github.event.repository.has_pages && needs.build.outputs.reviewer == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { pages: write, id-token: write }

@@ -1,6 +1,6 @@
 // Request in, ticket with requirements out. Used by intake.yml and by the demo.
 import { join } from 'node:path';
-import { config, extractJson, log, OUT, readJson, ROOT, ticketProblems, writeJson } from './lib.mjs';
+import { config, extractJson, isMain, log, OUT, readJson, ROOT, siteFiles, ticketProblems, writeJson } from './lib.mjs';
 import { runAgent, usageRows } from './run-agent.mjs';
 
 // One retry when a reply does not match the template.
@@ -31,14 +31,14 @@ export async function intake(request) {
 
   log('Product owner agent');
   const fixed = ['id', 'type', 'requested_by', 'business_reason', 'priority'];
-  const ticket = await ask('owner', config.models.owner, `Ticket:\n${JSON.stringify(draft, null, 2)}\n\n${quoted}`, (t) => [
+  const ticket = await ask('owner', config.models.owner, `Ticket:\n${JSON.stringify(draft, null, 2)}\n\n${quoted}\n\n${siteFiles(ROOT)}`, (t) => [
     ...ticketProblems(t, 'ready'),
     ...fixed.filter((f) => t[f] !== draft[f]).map((f) => `ticket.${f} was changed`),
   ]);
   return ticket;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   try {
     writeJson(join(OUT, 'ticket.json'), await intake(readJson(join(OUT, 'request.json'))));
   } catch (error) {

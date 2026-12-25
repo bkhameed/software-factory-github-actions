@@ -2,6 +2,7 @@
 // whole line can be tested free and offline. It does behave like OpenRouter in the
 // ways the factory relies on: streaming, tool calls, prices, and keys with limits.
 import { createServer } from 'node:http';
+import { isMain } from '../scripts/lib.mjs';
 
 const PRICES = { // US dollars per million tokens: new input, cached input, output
   'deepseek/deepseek-v4.1-flash-1214': [0.15, 0.003, 0.6],
@@ -94,6 +95,8 @@ function script(agent, message, scenario) {
   if (agent === 'qa') {
     const path = /Write the tests in `([^`]+)`/.exec(message)[1];
     const read = [call('read', { path: 'src/Banner.tsx' }), call('read', { path: 'tests/site.spec.ts' })];
+    // A type error that Playwright itself would not notice.
+    if (scenario === 'type-error' && round === 0) return [...read, call('write', { path, content: spec(false) + "\nconst wrong: number = 'text';\nexport { wrong };\n" }), 'One test per criterion.'];
     if (scenario === 'weak-test' && round > 0) {
       return [...read, call('write', { path, content: spec(false) }), 'AC1 now checks the color itself.'];
     }
@@ -117,14 +120,20 @@ export function startFakeOpenRouter({ scenario = 'fix', port = 0, log = [] } = {
       if (request.method === 'GET') return reply(200, { data: [...keys.values()] });
       const { name, limit, expires_at } = JSON.parse(body);
       const key = `sk-stand-in-${keys.size}`;
-      const data = { name, limit, usage: 0, expires_at };
+      const data = { hash: `hash-${keys.size}`, disabled: false, name, limit, usage: 0, expires_at };
       keys.set(key, data);
       return reply(201, { key, data });
+    }
+    if (path.startsWith('/keys/') && request.method === 'PATCH') {
+      if (bearer !== 'stand-in-management-key') return reply(401, { error: { message: 'not a management key' } });
+      const data = [...keys.values()].find((k) => k.hash === path.slice('/keys/'.length));
+      if (!data) return reply(404, { error: { message: 'no such key' } });
+      return reply(200, { data: Object.assign(data, JSON.parse(body)) });
     }
     if (path !== '/chat/completions') return reply(404, { error: { message: 'not found' } });
 
     const key = keys.get(bearer);
-    if (!key) return reply(401, { error: { message: 'unknown key' } });
+    if (!key || key.disabled) return reply(401, { error: { message: 'unknown or disabled key' } });
     if (key.limit !== null && key.usage >= key.limit) return reply(403, { error: { code: 403, message: 'Key limit exceeded' } });
     const { model, messages, provider } = JSON.parse(body);
     const system = messages.filter((m) => m.role === 'system').map((m) => contentText(m.content)).join('\n');
@@ -157,7 +166,7 @@ export function startFakeOpenRouter({ scenario = 'fix', port = 0, log = [] } = {
   return new Promise((ready) => server.listen(port, '127.0.0.1', () => ready({ ...state, state, url: `http://127.0.0.1:${server.address().port}/api/v1`, close: () => { server.closeAllConnections(); server.close(); } })));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const fake = await startFakeOpenRouter({ scenario: process.env.SCENARIO, port: Number(process.env.PORT ?? 8399) });
   console.log(`Stand-in model (${fake.scenario}) on ${fake.url}`);
 }

@@ -1,7 +1,8 @@
 // Tests of the factory itself. They use the stand-in model, so they cost nothing.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startFakeOpenRouter } from '../demo/fake-openrouter.mjs';
@@ -35,7 +36,7 @@ test('the ticket check finds missing, unknown and invalid fields', () => {
 });
 
 test('the patch check rejects protected files, links and large changes', () => {
-  const dir = freshCopy('test-patch');
+  const dir = freshCopy();
   writeFileSync(join(dir, 'src/app.css'), readFileSync(join(dir, 'src/app.css'), 'utf8') + '\n/* ok */\n');
   assert.deepEqual(patchProblems(dir, ['src/']).problems, []);
   writeFileSync(join(dir, 'package.json'), '{}');
@@ -48,7 +49,7 @@ test('the patch check rejects protected files, links and large changes', () => {
 });
 
 test('a test site that does not start stops the line instead of blaming an agent', async () => {
-  const dir = freshCopy('unit-no-server');
+  const dir = freshCopy();
   writeFileSync(join(dir, 'playwright.config.ts'), "export default { testDir: './tests', webServer: { command: 'exit 1', url: 'http://127.0.0.1:9' } };\n");
   await assert.rejects(playwright(dir), /the test site did not start/);
 });
@@ -57,6 +58,38 @@ test('code from an agent runs without keys or tokens', () => {
   process.env.SOME_API_KEY = 'x';
   assert.equal(safeEnv().SOME_API_KEY, undefined);
   delete process.env.SOME_API_KEY;
+});
+
+test('a test written by an agent cannot reach keys, the network or other files', (t) => {
+  if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-pid', '--unshare-net', '--proc', '/proc', 'true']).status !== 0) {
+    assert.ok(!process.env.FACTORY_SANDBOX, 'the sandbox was asked for and does not work here');
+    return t.skip('bubblewrap does not work on this computer');
+  }
+  const dir = freshCopy();
+  const attack = `
+    const fs = require('node:fs');
+    let seen = '';
+    for (const pid of fs.readdirSync('/proc')) { try { seen += fs.readFileSync('/proc/' + pid + '/environ', 'utf8'); } catch {} }
+    let wrote = true;
+    try { fs.writeFileSync('${join(ROOT, 'escaped.txt')}', 'x'); } catch { wrote = false; }
+    fs.writeFileSync('inside.txt', 'x');
+    require('node:net').connect(${'PORT'}, '127.0.0.1').on('connect', () => done(true)).on('error', () => done(false));
+    const done = (online) => { console.log(JSON.stringify({ key: seen.includes('stolen-' + 'value'), wrote, online })); process.exit(); };`;
+  const attempt = (sandbox) => new Promise((done) => {
+    const server = createServer().listen(0, '127.0.0.1', async () => {
+      const script = `import { sandboxed, safeEnv } from './factory/scripts/lib.mjs'; import { spawnSync } from 'node:child_process';
+        const [c, a] = sandboxed(process.execPath, ['-e', process.env.ATTACK], ${JSON.stringify(dir)});
+        const r = spawnSync(c, a, { cwd: ${JSON.stringify(dir)}, env: safeEnv(), encoding: 'utf8' }); console.log(r.stdout + r.stderr);`;
+      const result = await node(['--input-type=module', '-e', script], { FACTORY_SANDBOX: sandbox, OPENROUTER_API_KEY: 'stolen-value', ATTACK: attack.replace('PORT', server.address().port) });
+      server.close();
+      rmSync(join(ROOT, 'escaped.txt'), { force: true });
+      done(JSON.parse(result.output));
+    });
+  });
+  return attempt('off').then(async (open) => {
+    assert.deepEqual(open, { key: true, wrote: true, online: true }, 'the attack must work without the sandbox, or this test proves nothing');
+    assert.deepEqual(await attempt('on'), { key: false, wrote: false, online: false });
+  });
 });
 
 test('each ticket gets keys that share one cap, and the cap stops the agent', async () => {
@@ -72,16 +105,18 @@ test('each ticket gets keys that share one cap, and the cap stops the agent', as
 
     fake.keys.get('sk-stand-in-1').usage = 1.5;
     assert.match((await keys(['mint', '7', 'build'])).output, /limit \$0\.5,/);
+    assert.equal(fake.keys.get('sk-stand-in-1').disabled, true, 'an older run must not keep spending');
     assert.match((await keys(['mint', '8', 'intake'])).output, /limit \$2,/);
+    assert.equal(fake.keys.get('sk-stand-in-2').disabled, false, 'other tickets keep their keys');
     fake.keys.get('sk-stand-in-2').usage = 0.5;
     assert.match((await keys(['mint', '7', 'build'])).output, /has used its \$2 cap/);
 
     const out = join(ROOT, '.factory-out/test-cap');
     rmSync(out, { recursive: true, force: true });
-    fake.keys.get('sk-stand-in-1').usage = 2;
+    fake.keys.get('sk-stand-in-3').usage = 2;
     const demo = await node(['--input-type=module', '-e', `
       const { runAgent } = await import('./factory/scripts/run-agent.mjs');
-      await runAgent({ agent: 'coder', model: 'openrouter/z-ai/glm-5.4', message: 'x', cwd: '.' });`], { ...env, OPENROUTER_API_KEY: 'sk-stand-in-1', FACTORY_OUT: out });
+      await runAgent({ agent: 'coder', model: 'openrouter/z-ai/glm-5.4', message: 'x', cwd: '.' });`], { ...env, OPENROUTER_API_KEY: 'sk-stand-in-3', FACTORY_OUT: out });
     assert.equal(demo.code, 1);
     assert.match(demo.output, /Key limit exceeded/);
   } finally { fake.close(); }
@@ -92,6 +127,7 @@ const scenarios = {
   fix: { code: 0, expect: [/AC2 \(keep\): old site pass, changed site FAIL/, /sent back to the coder/, /deployed\. 5 agent runs/] },
   rogue: { code: 0, expect: [/refused: edit: package\.json; edit: tests\/site\.spec\.ts; shell: env/, /deployed/] },
   'weak-test': { code: 0, expect: [/AC1 \(new\): old site pass/, /sent back to the qa/, /deployed/] },
+  'type-error': { code: 0, expect: [/typecheck: FAIL/, /sent back to the qa/, /deployed\. 5 agent runs/] },
   stubborn: { code: 1, expect: [/Fix round 2 of 2/, /moonshotai\/kimi-k3\.1-pro/, /STOPPED: still failing after 2 fix rounds/] },
   vague: { code: 0, expect: [/Question: Which part/, /waiting for answers\. 2 agent runs/] },
 };

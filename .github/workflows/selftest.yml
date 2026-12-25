@@ -21,6 +21,12 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Prepare the sandbox for tests written by agents
+        run: |
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --unshare-pid --unshare-net --proc /proc true
+          echo "FACTORY_SANDBOX=on" >> "$GITHUB_ENV"
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build

@@ -30,6 +30,7 @@ Pick another scenario with `npm run demo -- --scenario rogue`:
 | `happy` | Everything passes the first time |
 | `rogue` | The coding agent tries to edit `package.json` and a test, and to read the environment. All three are refused |
 | `weak-test` | QA writes a test that also passes on the blue banner. The script rejects the test |
+| `type-error` | QA writes a test with a type error. QA has to fix it, not the coding agent |
 | `stubborn` | The problem is never fixed, so the line stops for a person after two fix rounds |
 | `vague` | The request is unclear, so the line asks questions and writes no code |
 
@@ -65,11 +66,15 @@ npm run demo -- --real "Change the home page banner from blue to yellow"
 
 **The check that matters most:** each criterion is marked `new` or `keep`. A test for a `new` criterion must fail on the old site and pass on the changed one. A test for a `keep` criterion must pass on both. So a test that proves nothing is rejected.
 
-**Keys and write access:** the job with the agents can only read from GitHub. The job that opens the pull request can write, but never runs code from the patch. The checks run in between, on a machine with no key.
+**Keys and write access:** the job with the agents can only read from GitHub. The job that opens the pull request can write, but never runs code from the patch, and checks again that it is the patch that was tested. The checks run in between, on a machine with no key.
+
+**Tests written by an agent** run in a sandbox ([bubblewrap](https://github.com/containers/bubblewrap)). They cannot see other processes, reach the network or write outside their own copy of the site, so they cannot read a model key. On your own computer the sandbox is off unless you use Linux, install bubblewrap and set `FACTORY_SANDBOX=on`.
+
+**A label is not proof that a person approved.** GitHub records whose account added `factory:approved`. Any tool that is signed in as you, including an AI assistant, can add it too. In a team, give the factory's approvers accounts that no tool can use.
 
 ## Set it up on GitHub
 
-Use a **public** repository. On the Free plan, GitHub Pages and deploy approval work only there. Keep company code, names and templates out of it.
+Use a **public** repository in a personal account. In an organization nothing starts, because the workflows only listen to the repository's owner. On the Free plan, GitHub Pages and deploy approval work only there. Keep company code, names and templates out of it.
 
 Steps 1 and 2 are enough to try it. The rest adds convenience, a live site and better models.
 
@@ -77,7 +82,7 @@ Steps 1 and 2 are enough to try it. The rest adds convenience, a live site and b
 2. Create these labels: `factory:go`, `factory:approved`, `factory:dry-run`, `factory:free-model`, `factory:needs-approval`, `factory:needs-answers`, `factory:in-review`, `factory:stopped`.
 3. **Settings, Actions, General:** turn on "Allow GitHub Actions to create and approve pull requests". Until then, the factory pushes a branch and comments with a link to open the pull request yourself.
 4. **Settings, Pages:** set the source to "GitHub Actions". Until then, a merge builds and tests the site but the deploy is skipped.
-5. **Settings, Environments, `github-pages`:** add yourself as a required reviewer. Leave "Prevent self-review" off. **Do this before step 4 takes effect on a merge, or the first deploy will not wait for you.**
+5. **Settings, Environments, `github-pages`:** add yourself as a required reviewer. Leave "Prevent self-review" off. Without a reviewer the workflow refuses to deploy, because the deploy would not wait for you.
 6. **To use paid models,** add these *secrets* under Settings, Secrets and variables, Actions.
 
 | Secret | What it is |
@@ -138,7 +143,6 @@ Tested on 24 December 2026, in a cloud sandbox.
 - The model choices come from published prices and vendor benchmarks, not from results on this job.
 - If a new ticket makes an old test wrong, the QA agent must notice and update it. If it does not, the line stops. Any existing test it changes is listed on the pull request.
 - The agents' machine has internet access. OpenCode's rules limit what an agent may do, but no firewall does. The most a leaked ticket key can spend is what that ticket has left.
-- Tests written by the QA agent run with OpenCode's file permissions no longer in force. They run without keys, and on GitHub in a throwaway machine.
 - A second `factory:go` while intake is running waits its turn, and then runs again.
 
 ## Scorecard
