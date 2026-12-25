@@ -7,7 +7,7 @@ A request to change a website banner from blue to yellow goes in as a GitHub iss
 - **OpenRouter** supplies a different model for each agent and caps the cost per ticket.
 - **Scripts, not agents,** decide whether work passes.
 
-> **No real model has run yet.** Everything below was tested with scripted stand-in replies, because no OpenRouter account was available. [What was tested](#what-was-tested) has the details.
+> **It has run for real, on a small free model.** On 25 December 2026, [ticket 2](https://github.com/bkhameed/software-factory-github-actions/issues/2) went from an issue to a tested change on GitHub, with qwen3.5:4b doing all the agent work. **No paid model has run yet,** and nothing has been deployed. [What was tested](#what-was-tested) has the details.
 
 ## Try it in two minutes
 
@@ -123,24 +123,26 @@ The ledger of every agent run is `ledger.csv` on the `ledger` branch.
 
 ## What was tested
 
-Tested on 24 December 2026, in a cloud sandbox.
+Tested on 24 and 25 December 2026.
 
-| Part | Result |
-| --- | --- |
-| Agents on a real model | **Not run.** There was no OpenRouter key |
-| OpenCode 2.6.7: permissions, tool calls, cost reporting, stopping at a spent key | Ran for real, with scripted replies from the stand-in |
-| All six scenarios, and the tests of the scripts | Ran for real and passed |
-| Site build, browser tests, screenshots | Ran for real, in Chromium |
-| `intake.yml` and `build.yml`, from label to pull request, plus the stop path | Ran on this machine with [`act`](https://github.com/nektos/act), against stand-ins for the GitHub API and OpenRouter. `act` could not take the newest artifact actions, so those runs used version 4 of them. After those runs, one check changed: a test site that does not start now stops the line. The scenarios were run again with it, the workflows were not |
-| An issue labeled by a stranger | Nothing ran, as intended |
-| All four workflow files | Pass `actionlint` |
-| Any workflow on GitHub itself, including `selftest.yml` | **Not run** |
-| `deploy.yml` | Its build and test commands ran by hand. The approval and the Pages deploy did **not** run |
-| Making capped keys on the real OpenRouter | **Not run.** Tested against the stand-in, following OpenRouter's documentation |
+| Part | With | Result |
+| --- | --- | --- |
+| [Ticket 2](https://github.com/bkhameed/software-factory-github-actions/issues/2) on GitHub, from issue to checked branch | **A real model:** qwen3.5:4b, on GitHub's own machine | Passed. It asked two questions first. Its first tests were all wrong, the checks sent them back, and the second attempt passed |
+| [Ticket 4](https://github.com/bkhameed/software-factory-github-actions/issues/4) on GitHub, from issue to checked branch | Scripted replies | Passed, with one fix round |
+| [Ticket 8](https://github.com/bkhameed/software-factory-github-actions/issues/8) on GitHub, requirements only | qwen3.5:4b | Not approved. It called the text contrast "not yet true", and it is already fine today |
+| All seven scenarios and the other factory tests, on every pull request | Scripted replies | Pass on GitHub |
+| A ticket with no key and no free model | Nothing to run | Stopped cleanly and said so on the ticket |
+| Theft of a model key by a test, a swapped patch, an edited ticket | Tests that try it | Refused |
+| Paid models through OpenRouter, and the capped keys | | **Not run.** There is no key. The key code is tested against a stand-in |
+| The factory opening a pull request by itself | | **Not run on GitHub.** The repository setting is off, so it left a link instead |
+| The deploy, its approval and the check for a reviewer | | **Not run.** GitHub Pages is off. The build before it ran |
+
+The answers and approvals on tickets 2 and 4 were given by Claude as part of the test, through the owner's account.
 
 ## Known limits
 
-- The model choices come from published prices and vendor benchmarks, not from results on this job.
+- The paid model choices come from published prices and vendor benchmarks, not from results on this job.
+- The free model is slow and makes basic mistakes. The checks catch bad tests, but bad requirements are yours to catch at checkpoint 1.
 - If a new ticket makes an old test wrong, the QA agent must notice and update it. If it does not, the line stops. Any existing test it changes is listed on the pull request.
 - The agents' machine has internet access. OpenCode's rules limit what an agent may do, but no firewall does. The most a leaked ticket key can spend is what that ticket has left.
 - A second `factory:go` while intake is running waits its turn, and then runs again.
@@ -151,10 +153,10 @@ The same headings are used for every factory example, so they can be compared.
 
 | Measure | This example |
 | --- | --- |
-| **Stages run** | Request, ticket, requirements, code, QA, fix round and pull request ran with stand-ins. Deploy was copied to a local folder, not to GitHub Pages |
-| **Human touchpoints** | 3 to finish: approve requirements, merge, approve deploy. 1 to start: add a label |
-| **Wall time** | 23 seconds for the whole demo with one fix round, not counting approvals. Scripted replies are instant, so real models will take minutes. **Not measured** |
-| **Tokens and cost** | Simulated: about 60,000 tokens and $0.017 with one fix round. Token counts are estimated from the real prompts OpenCode sent, at list prices. Real agents explore more, and the design document's guess is $0.34 |
-| **Enforced by the system** | Which files each agent may edit, which commands it may run, ticket fields, token-only colors, no new packages, change size, old-and-new test check, clean re-check, two fix rounds, time limits, only the owner can start it, read-only GitHub access for agents. With a management key, also the $2 cap. With the settings above, also review before merge and approval before deploy |
+| **Stages run** | Request, ticket, requirements, questions, code, QA, a fix round and a checked branch ran on GitHub with a small real model. Opening the pull request and the deploy have not run there |
+| **Human touchpoints** | 3 to finish: approve requirements, merge, approve deploy. 1 to start: add a label. Questions add one more |
+| **Wall time** | 45 minutes of machine time for ticket 2 with the free model: 24 for the ticket, because it asked questions and was written twice, and 21 for the build. The same line with scripted replies takes about 4 minutes, which is the overhead. Paid models: **not measured** |
+| **Tokens and cost** | Ticket 2: about 96,000 input tokens, of which 75,000 cached, and 10,000 output tokens. $0, because the model ran on GitHub's machine. Paid models: **not measured**. The design document's guess is $0.34 |
+| **Enforced by the system** | A sandbox for tests written by agents, which files each agent may edit, which commands it may run, ticket fields, token-only colors, no new packages, change size, old-and-new test check, clean re-check, two fix rounds, time limits, only the owner can start it, read-only GitHub access for agents. No deploy without a required reviewer. With a management key, also the $2 cap. With the settings above, also review before merge |
 | **Only instructed** | Smallest possible change, good criteria, sensible assumptions, contrast (unless a criterion covers it), staying in scope within the allowed files |
-| **Missing** | A real model run, a run on GitHub, Slack and Jira, more than one repository, back-end code, a security scan, a network firewall, a record of what people changed after review |
+| **Missing** | A paid model run, a deploy, Slack and Jira, more than one repository, back-end code, a security scan, a network firewall, a record of what people changed after review |

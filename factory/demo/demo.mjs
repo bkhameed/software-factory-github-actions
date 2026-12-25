@@ -8,7 +8,7 @@ import { cp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { git, OUT, ROOT, run, writeJson } from '../scripts/lib.mjs';
-import { startFakeOpenRouter } from './fake-openrouter.mjs';
+import { bannerColor, startFakeOpenRouter } from './fake-openrouter.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
@@ -64,7 +64,7 @@ async function approve(question) {
 }
 
 const text = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--scenario')
-  ?? (scenario === 'vague' ? 'Can you make the home page nicer?' : 'Change the home page banner from blue to yellow for the summer promotion.');
+  ?? (scenario === 'vague' ? 'Can you make the home page nicer?' : `Change the home page banner ${bannerColor(await readFile(join(ROOT, 'src/app.css'), 'utf8')) === 'blue' ? 'from blue to yellow' : 'from yellow to blue'} for the summer promotion.`);
 console.log(flag('real') ? 'Using real models through OpenRouter.' : flag('free') ? 'Using a small free model through Ollama on this computer.' : `STAND-IN MODEL, scripted replies. Scenario "${scenario}": ${SCENARIOS[scenario]}.`);
 console.log(`Request: ${text}\n`);
 
