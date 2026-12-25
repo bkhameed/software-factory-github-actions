@@ -1,0 +1,96 @@
+name: 1 Intake
+run-name: "Intake for ticket ${{ github.event.issue.number }}"
+
+# Label factory:go -> ticket agent -> product owner agent -> a comment to approve.
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+# Set the repository variable FACTORY_STAND_IN to a scenario name, such as fix, to try
+# the line with scripted replies and no OpenRouter account. Delete it to use real models.
+env:
+  STAND_IN: ${{ vars.FACTORY_STAND_IN }}
+
+concurrency:
+  group: ticket-${{ github.event.issue.number }}-${{ github.event.label.name }}
+
+jobs:
+  mint:
+    # Only the repository owner can start the line, even in a public repository.
+    if: github.event.label.name == 'factory:go' && github.event.sender.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read }
+    outputs:
+      wrapped: ${{ steps.key.outputs.wrapped }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - id: key
+        run: node factory/scripts/keys.mjs mint "$TICKET" intake
+        env:
+          TICKET: ${{ github.event.issue.number }}
+          OPENROUTER_MANAGEMENT_KEY: ${{ vars.FACTORY_STAND_IN == '' && secrets.OPENROUTER_MANAGEMENT_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ vars.FACTORY_STAND_IN && 'stand-in-key' || secrets.OPENROUTER_API_KEY }}
+          KEY_WRAP_SECRET: ${{ secrets.KEY_WRAP_SECRET || (vars.FACTORY_STAND_IN && 'stand-in') }}
+
+  agents:
+    needs: mint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read, issues: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Read the request
+        run: node factory/scripts/github.mjs read-request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Run the ticket and product owner agents
+        run: |
+          if [ -n "$STAND_IN" ]; then
+            SCENARIO="$STAND_IN" PORT=8399 node factory/demo/fake-openrouter.mjs &
+            export OPENROUTER_BASE_URL=http://127.0.0.1:8399/api/v1
+            sleep 2
+          fi
+          OPENROUTER_API_KEY="$(node factory/scripts/keys.mjs unwrap)"
+          echo "::add-mask::$OPENROUTER_API_KEY"
+          unset KEY_WRAP_SECRET WRAPPED_KEY
+          export OPENROUTER_API_KEY
+          node factory/scripts/intake.mjs
+        env:
+          WRAPPED_KEY: ${{ needs.mint.outputs.wrapped }}
+          KEY_WRAP_SECRET: ${{ secrets.KEY_WRAP_SECRET || (vars.FACTORY_STAND_IN && 'stand-in') }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: intake
+          path: |
+            .factory-out/*.json
+            .factory-out/logs
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  publish:
+    needs: [mint, agents]
+    if: always() && needs.mint.result != 'skipped' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write, issues: write }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with: { name: intake, path: .factory-out }
+      - name: Post the ticket for approval, or say why it stopped
+        run: node factory/scripts/github.mjs "$COMMAND"
+        env:
+          COMMAND: ${{ needs.agents.result == 'success' && 'publish-ticket' || 'report-stop' }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

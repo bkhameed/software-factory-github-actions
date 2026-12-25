@@ -1,0 +1,8 @@
+/* The only file where raw color values are allowed. */
+:root {
+  --brand-blue: #1d4ed8;
+  --brand-yellow: #facc15;
+  --text-dark: #111827;
+  --text-light: #ffffff;
+  --page: #fafaf9;
+}

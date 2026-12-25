@@ -1,0 +1,157 @@
+name: 2 Build
+run-name: "Build ticket ${{ github.event.issue.number }}"
+
+# Label factory:approved -> coding and QA agents -> checks on a clean machine -> pull request.
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+# Set the repository variable FACTORY_STAND_IN to a scenario name, such as fix, to try
+# the line with scripted replies and no OpenRouter account. Delete it to use real models.
+env:
+  STAND_IN: ${{ vars.FACTORY_STAND_IN }}
+
+concurrency:
+  group: ticket-${{ github.event.issue.number }}-${{ github.event.label.name }}
+
+jobs:
+  mint:
+    if: github.event.label.name == 'factory:approved' && github.event.sender.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read }
+    outputs:
+      wrapped: ${{ steps.key.outputs.wrapped }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - id: key
+        run: node factory/scripts/keys.mjs mint "$TICKET" build
+        env:
+          TICKET: ${{ github.event.issue.number }}
+          OPENROUTER_MANAGEMENT_KEY: ${{ vars.FACTORY_STAND_IN == '' && secrets.OPENROUTER_MANAGEMENT_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ vars.FACTORY_STAND_IN && 'stand-in-key' || secrets.OPENROUTER_API_KEY }}
+          KEY_WRAP_SECRET: ${{ secrets.KEY_WRAP_SECRET || (vars.FACTORY_STAND_IN && 'stand-in') }}
+
+  # The only job with a model. It cannot write to GitHub.
+  agents:
+    needs: mint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: { contents: read, issues: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Read the approved ticket
+        run: node factory/scripts/github.mjs read-ticket
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Run the coding and QA agents
+        run: |
+          if [ -n "$STAND_IN" ]; then
+            SCENARIO="$STAND_IN" PORT=8399 node factory/demo/fake-openrouter.mjs &
+            export OPENROUTER_BASE_URL=http://127.0.0.1:8399/api/v1
+            sleep 2
+          fi
+          OPENROUTER_API_KEY="$(node factory/scripts/keys.mjs unwrap)"
+          echo "::add-mask::$OPENROUTER_API_KEY"
+          unset KEY_WRAP_SECRET WRAPPED_KEY
+          export OPENROUTER_API_KEY
+          node factory/scripts/build.mjs
+        env:
+          WRAPPED_KEY: ${{ needs.mint.outputs.wrapped }}
+          KEY_WRAP_SECRET: ${{ secrets.KEY_WRAP_SECRET || (vars.FACTORY_STAND_IN && 'stand-in') }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: build
+          path: |
+            .factory-out/*.json
+            .factory-out/change.patch
+            .factory-out/logs
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # Trusts nothing from the agents' machine except the patch. No secrets here.
+  verify:
+    needs: agents
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, issues: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - uses: actions/download-artifact@v8
+        with: { name: build, path: .factory-out }
+      - name: Read the approved ticket again, from GitHub
+        run: node factory/scripts/github.mjs read-ticket
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Check the patch on the old and new site
+        run: node factory/scripts/verify.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: verify
+          path: |
+            .factory-out/ticket.json
+            .factory-out/verify.json
+            .factory-out/stopped.json
+            .factory-out/before.png
+            .factory-out/after.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # Can write to GitHub, so it never runs code from the patch.
+  publish:
+    needs: [mint, agents, verify]
+    if: always() && needs.mint.result != 'skipped' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write, issues: write, pull-requests: write, statuses: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with: { name: build, path: .factory-out }
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with: { name: verify, path: .factory-out }
+      - name: Push the change to its own branch
+        if: needs.verify.result == 'success'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$FACTORY_BRANCH"
+          git update-index -q --refresh || true
+          git apply --index .factory-out/change.patch
+          git commit -m "Ticket $TICKET: change made by the factory"
+          git push --force origin "HEAD:refs/heads/$FACTORY_BRANCH"
+          echo "FACTORY_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+        env:
+          TICKET: ${{ github.event.issue.number }}
+          FACTORY_BRANCH: factory/ticket-${{ github.event.issue.number }}
+      - name: Open the pull request, or say why it stopped
+        run: node factory/scripts/github.mjs "$COMMAND"
+        env:
+          COMMAND: ${{ needs.verify.result == 'success' && 'open-pr' || 'report-stop' }}
+          FACTORY_BRANCH: factory/ticket-${{ github.event.issue.number }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          OPENROUTER_MANAGEMENT_KEY: ${{ vars.FACTORY_STAND_IN == '' && secrets.OPENROUTER_MANAGEMENT_KEY || '' }}
+      - name: Say so on the ticket if publishing itself failed
+        if: failure()
+        run: node factory/scripts/github.mjs report-stop
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

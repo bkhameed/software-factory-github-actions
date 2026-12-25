@@ -1,0 +1,21 @@
+name: Request a change
+description: Say what you want in plain words. The factory writes the full ticket.
+title: "Request: "
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should change?
+      placeholder: Change the home page banner from blue to yellow.
+    validations: { required: true }
+  - type: input
+    id: why
+    attributes:
+      label: Why?
+      placeholder: Summer promotion
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options: [normal, low, high]
+      default: 0

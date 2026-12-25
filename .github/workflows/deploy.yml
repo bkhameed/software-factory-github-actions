@@ -1,0 +1,52 @@
+name: 3 Deploy
+run-name: "Deploy ${{ inputs.commit || github.sha }}"
+
+# Starts on a merge, or by hand with a commit to deploy or roll back to.
+# The github-pages environment holds it until a person approves.
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "index.html", "package-lock.json", "vite.config.ts"]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit to deploy. Leave empty for the latest.
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: deploy
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run test:site
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: dist }
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { pages: write, id-token: write }
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v5
