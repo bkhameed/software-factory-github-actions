@@ -18,6 +18,7 @@ const SCENARIOS = {
   fix: 'the first attempt leaves white text on yellow, so QA sends it back',
   rogue: 'the coding agent tries to edit package.json and a test, and to read the environment',
   'weak-test': 'the QA agent writes a test that also passes on the blue banner',
+  'type-error': 'the QA agent writes a test with a type error, so QA must fix it',
   stubborn: 'the coding agent never fixes the problem, so the line stops for a person',
   vague: 'the request is unclear, so the product owner agent asks questions',
 };
@@ -90,7 +91,7 @@ try {
 
   // Stands in for the merge and for GitHub Pages. Your own files are not changed.
   const site = join(OUT, 'site');
-  await cp(join(OUT, 'verify-new/dist'), site, { recursive: true });
+  await cp(join(report.dir, 'dist'), site, { recursive: true });
   await approve('Checkpoint 3. Deploy it?');
   console.log(`Deployed to .factory-out/site. To see it: npx vite preview --outDir .factory-out/site`);
   result = 'deployed';

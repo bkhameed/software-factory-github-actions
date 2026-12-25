@@ -27,6 +27,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read }
+    # One at a time per ticket, so two runs cannot both be given the money that is left.
+    concurrency:
+      group: key-ticket-${{ github.event.issue.number }}
     outputs:
       wrapped: ${{ steps.key.outputs.wrapped }}
     steps:
@@ -59,6 +62,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - uses: ./.github/actions/start-model
         with: { mode: "${{ env.MODE }}" }
+      - name: Prepare the sandbox for tests written by agents
+        run: |
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --unshare-pid --unshare-net --proc /proc true
+          echo "FACTORY_SANDBOX=on" >> "$GITHUB_ENV"
       - name: Run the coding and QA agents
         run: |
           OPENROUTER_API_KEY="$(node factory/scripts/keys.mjs unwrap)"
@@ -85,6 +94,8 @@ jobs:
   verify:
     needs: agents
     runs-on: ubuntu-latest
+    outputs:
+      patch: ${{ steps.patch.outputs.sha256 }}
     timeout-minutes: 15
     permissions: { contents: read, issues: read }
     steps:
@@ -100,6 +111,15 @@ jobs:
         run: node factory/scripts/github.mjs read-ticket
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: Prepare the sandbox for tests written by agents
+        run: |
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --unshare-pid --unshare-net --proc /proc true
+          echo "FACTORY_SANDBOX=on" >> "$GITHUB_ENV"
+      - name: Record which patch is checked
+        id: patch
+        run: echo "sha256=$(sha256sum .factory-out/change.patch | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Check the patch on the old and new site
         run: node factory/scripts/verify.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -135,15 +155,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$FACTORY_BRANCH"
-          git update-index -q --refresh || true
-          git apply --index .factory-out/change.patch
-          git commit -m "Ticket $TICKET: change made by the factory"
-          git push --force origin "HEAD:refs/heads/$FACTORY_BRANCH"
-          echo "FACTORY_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          node factory/scripts/push-change.mjs
         env:
           TICKET: ${{ github.event.issue.number }}
           FACTORY_BRANCH: factory/ticket-${{ github.event.issue.number }}
+          CHECKED_PATCH: ${{ needs.verify.outputs.patch }}
       - name: Open the pull request, or say why it stopped
         run: node factory/scripts/github.mjs "$COMMAND"
         env:

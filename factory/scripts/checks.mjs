@@ -4,7 +4,7 @@ import { cpSync, existsSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
-import { log, run, safeEnv } from './lib.mjs';
+import { log, run, safeEnv, sandboxed } from './lib.mjs';
 
 export const specPath = (ticket) => `tests/acceptance/ticket-${ticket.id}.spec.ts`;
 
@@ -38,7 +38,7 @@ export async function playwright(dir, file) {
 // Runs Playwright on an already built folder and returns one row per test.
 async function playwrightOnce(dir, file) {
   const args = ['playwright', 'test', '--reporter=json', '--workers=2', ...(file ? [file] : [])];
-  const result = run('npx', args, { cwd: dir, env: safeEnv({ SITE_PORT: String(await freePort()) }) });
+  const result = run(...sandboxed('npx', args, dir), { cwd: dir, env: safeEnv({ SITE_PORT: String(await freePort()) }) });
   let report;
   try { report = JSON.parse(result.stdout.slice(result.stdout.indexOf('{'))); } catch { return { rows: [], error: result.output.slice(-1500) }; }
   const rows = [];

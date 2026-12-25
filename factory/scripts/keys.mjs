@@ -4,7 +4,7 @@
 //   spent <ticket>          prints what OpenRouter says this ticket has cost
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
-import { config } from './lib.mjs';
+import { config, isMain } from './lib.mjs';
 
 const API = process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1';
 
@@ -25,20 +25,26 @@ async function call(path, options = {}) {
 
 export const prefix = (ticket) => `factory/${process.env.GITHUB_REPOSITORY ?? 'local'}/t${ticket}-`;
 
-export async function spent(ticket) {
-  let total = 0;
+async function ticketKeys(ticket) {
+  const all = [];
   for (let offset = 0; ; offset += 100) {
     const { data } = await call(`/keys?include_disabled=true&offset=${offset}`);
-    total += data.filter((k) => k.name.startsWith(prefix(ticket))).reduce((sum, k) => sum + k.usage, 0);
-    if (data.length < 100) return total;
+    all.push(...data.filter((k) => k.name.startsWith(prefix(ticket))));
+    if (data.length < 100) return all;
   }
 }
+
+export const spent = async (ticket) => (await ticketKeys(ticket)).reduce((sum, k) => sum + k.usage, 0);
 
 export async function mint(ticket, stage) {
   if (!process.env.OPENROUTER_MANAGEMENT_KEY) {
     if (!process.env.OPENROUTER_API_KEY) throw new Error('set OPENROUTER_MANAGEMENT_KEY, or OPENROUTER_API_KEY to share one key');
     console.error('No management key, so this run uses the shared key. The cap per ticket is NOT enforced.');
     return process.env.OPENROUTER_API_KEY;
+  }
+  // An older run of the same ticket must not spend the money this run is given.
+  for (const key of await ticketKeys(ticket)) {
+    if (!key.disabled) await call(`/keys/${key.hash}`, { method: 'PATCH', body: JSON.stringify({ disabled: true }) });
   }
   const left = Math.round((config.capPerTicketUsd - await spent(ticket)) * 1e4) / 1e4;
   if (left < 0.01) throw new Error(`ticket ${ticket} has used its $${config.capPerTicketUsd} cap`);
@@ -51,7 +57,7 @@ export async function mint(ticket, stage) {
   return key;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const [command, ticket, stage] = process.argv.slice(2);
   try {
     if (command === 'mint') {

@@ -1,13 +1,13 @@
 // Repeats every check on a clean copy, on a machine no agent has touched and with
 // no model key. This result, not the agents' own, goes on the pull request.
 import { join } from 'node:path';
-import { freshCopy, git, log, OUT, readJson, writeJson } from './lib.mjs';
+import { freshCopy, git, isMain, log, OUT, readJson, writeJson } from './lib.mjs';
 import { patchProblems } from './check-patch.mjs';
 import { oldNewCheck, screenshot, staticChecks } from './checks.mjs';
 
 export async function verify(ticket, patchFile) {
-  const old = freshCopy('verify-old');
-  const changed = freshCopy('verify-new');
+  const old = freshCopy();
+  const changed = freshCopy();
   git(changed, 'apply', '--index', patchFile);
   const { problems, files, lines } = patchProblems(changed, ['src/', 'tests/']);
   if (problems.length) throw new Error(`patch check: ${problems.join('; ')}`);
@@ -18,10 +18,10 @@ export async function verify(ticket, patchFile) {
   const result = await oldNewCheck(ticket, old, changed);
   if (!result.ok) throw new Error(result.problems.join('\n'));
   const editedTests = files.filter((f) => f.path.startsWith('tests/') && f.status !== 'A').map((f) => f.path);
-  return { criteria: result.criteria, suite: result.suite, files: files.map((f) => f.path), lines, editedTests };
+  return { dir: changed, criteria: result.criteria, suite: result.suite, files: files.map((f) => f.path), lines, editedTests };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   try {
     writeJson(join(OUT, 'verify.json'), await verify(readJson(join(OUT, 'ticket.json')), join(OUT, 'change.patch')));
   } catch (error) {

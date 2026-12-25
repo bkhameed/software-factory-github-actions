@@ -28,6 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read }
+    # One at a time per ticket, so two runs cannot both be given the money that is left.
+    concurrency:
+      group: key-ticket-${{ github.event.issue.number }}
     outputs:
       wrapped: ${{ steps.key.outputs.wrapped }}
     steps:

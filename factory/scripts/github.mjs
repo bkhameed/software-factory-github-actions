@@ -166,8 +166,9 @@ This build cost $${total(rows).toFixed(4)} with ${rounds.length - 1} fix rounds.
 ## For the reviewer
 - [ ] The change does what the ticket asks and nothing more
 - [ ] The before and after screenshots look right
+- [ ] Each test in \`tests/acceptance/\` checks what a visitor sees
 
-If GitHub Pages is on, merging starts a deploy that waits for your approval.`;
+After the merge, the deploy waits for your approval. Nothing is deployed until GitHub Pages is on and has a required reviewer.`;
     const head = `${OWNER}:${branch}`;
     const open = await api('GET', `/pulls?state=open&head=${encodeURIComponent(head)}`);
     const title = `Ticket ${number}: ${plain(ticket.title)}`;
