@@ -1,0 +1,18 @@
+{
+  "opencodeVersion": "2.6.7",
+  "capPerTicketUsd": 2,
+  "keyLifetimeMinutes": 120,
+  "agentTimeoutMinutes": 10,
+  "maxFixRounds": 2,
+  "maxChangedLines": 300,
+  "models": {
+    "ticket": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+    "owner": "openrouter/z-ai/glm-5.4",
+    "coder": [
+      "openrouter/deepseek/deepseek-v4.1-flash-1214",
+      "openrouter/deepseek/deepseek-v4.1-flash-1214",
+      "openrouter/moonshotai/kimi-k3.1-pro"
+    ],
+    "qa": "openrouter/anthropic/claude-sonnet-5.6"
+  }
+}

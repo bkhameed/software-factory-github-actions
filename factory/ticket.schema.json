@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Factory ticket",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "type", "requested_by", "business_reason", "priority", "affected_area", "acceptance_criteria", "out_of_scope", "assumptions", "open_questions"],
+  "properties": {
+    "id": { "type": "integer" },
+    "title": { "type": "string", "minLength": 8, "maxLength": 100 },
+    "type": { "enum": ["change", "bug", "feature"] },
+    "requested_by": { "type": "string", "minLength": 1 },
+    "business_reason": { "type": "string", "minLength": 3 },
+    "priority": { "enum": ["low", "normal", "high"] },
+    "affected_area": { "type": "string", "minLength": 3 },
+    "acceptance_criteria": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "kind"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^AC[1-9][0-9]*$" },
+          "text": { "type": "string", "minLength": 10 },
+          "kind": { "enum": ["new", "keep"], "description": "new: not true today, so its test must fail on the old code. keep: true today and must stay true." }
+        }
+      }
+    },
+    "out_of_scope": { "type": "array", "items": { "type": "string" } },
+    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "open_questions": { "type": "array", "items": { "type": "string" } }
+  }
+}
